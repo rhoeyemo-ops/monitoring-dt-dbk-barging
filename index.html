@@ -8,41 +8,90 @@
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
   <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
   <script src="https://unpkg.com/babel-standalone@6/babel.min.js"></script>
-  <style>html,body{min-height:100%;overflow-x:hidden;-webkit-overflow-scrolling:touch}button,input,select{touch-action:manipulation}</style>
+  <style>html,body{min-height:100%;overflow-x:hidden;-webkit-overflow-scrolling:touch}button,input,select,textarea{touch-action:manipulation}</style>
 </head>
 <body class="bg-slate-900 text-slate-100 font-sans">
   <div id="root"></div>
   <script type="text/babel">
-    const {useState,useEffect}=React;
+    const {useState,useEffect,useRef}=React;
+    const firebaseConfig={
+      apiKey:"AIzaSyBAwSf_bIRp3EplXILEfQAZAswSYA8SOek",
+      authDomain:"barging-6a1fd.firebaseapp.com",
+      databaseURL:"https://barging-6a1fd-default-rtdb.firebaseio.com",
+      projectId:"barging-6a1fd",
+      storageBucket:"barging-6a1fd.firebasestorage.app",
+      messagingSenderId:"682140295054",
+      appId:"1:682140295054:web:ef8d92eea5881909b68edf",
+      measurementId:"G-WKTVHJDE3R"
+    };
+    const firebaseApp=firebase.initializeApp(firebaseConfig);
+    const unitsRef=firebase.database(firebaseApp).ref('monitoringDT/units');
+
     const moving=['177','202','101','010','151','156','176','021','263','133','028','171','182','038','161','157','252','168','308','008','317','315','Howo 118','238','023','063','218','306','305','036','100','018','271','138','313','303','135','152','215','272','268','203','055','112','056','020'];
     const ready=['001','008','010','018','020','021','023','028','036','038','055','056','063','Howo 065','100','101','112','113','Howo 118','122','127','130','133','135','138','151','152','156','157','161','166','171','176','177','178','202','218','238','252','268','271','303','306','308','313','315','317'];
     const breakdown={ '070':['','Retarder (dialihkan ke produksi)'],'155':['MHR','Transmisi'],'168':['Jetty','Retarder, Lampu hazard, Air Wiper'],'182':['DBK','Tyre No.2'],'203':['Jetty','Tyre No.5'],'215':['Tailing 3','Tyre'],'236':['Jetty','Tyre No.9'],'263':['Jetty','Tyre No.6'],'270':['DBK','Tyre No.2'],'272':['Jetty','Tyre No.10'] };
     const moveTimes=['22:19','22:20','22:20','22:20','22:20','22:20','22:20','22:20','22:21','22:21','22:21','22:21','22:21','22:21','22:21','22:21','22:22','22:22','22:22','22:22','22:23','22:23','22:23','22:23','22:23','22:23','22:23','22:24','22:24','22:26','22:26','22:26','22:26','22:26','22:26','22:26','22:27','22:27','22:27','22:27','22:32','22:34','22:34','22:35','22:40','22:51'];
-    const makePreset=()=>{
-      const units=[...new Set([...ready,...Object.keys(breakdown),'305'])].map((no,i)=>{
-        const b=breakdown[no], idx=moving.indexOf(no), isMoving=idx>=0;
-        return {id:String(i+1),unitNo:no,status:b?'Maintenance':'Ready',lokasi:b?b[0]:(['133','112'].includes(no)?'DBK':'Site Jety'),keterangan:b?b[1]:'',driverShift1:'',driverShift2:'',waktuBreakdown:b?'2026-11-24T08:00':null,waktuReady:b?null:'2026-11-24T07:00',ritaseShift1:0,ritaseShift2:0,isGerak:isMoving,waktuGerak:isMoving?`2026-11-26T${moveTimes[idx]}`:null,gerakOrder:isMoving?idx+1:null};
-      });
-      return units.map(u=>u.isGerak&&u.status==='Maintenance'?{...u,status:'Ready',keterangan:'',waktuReady:u.waktuGerak,lokasi:''}:u);
-    };
+    const makePreset=()=>[...new Set([...ready,...Object.keys(breakdown),'305'])].map((no,i)=>{
+      const b=breakdown[no],idx=moving.indexOf(no),isMoving=idx>=0;
+      const unit={id:String(i+1),unitNo:no,status:b?'Maintenance':'Ready',lokasi:b?b[0]:(['133','112'].includes(no)?'DBK':'Site Jety'),keterangan:b?b[1]:'',driverShift1:'',driverShift2:'',waktuBreakdown:b?'2026-11-24T08:00':null,waktuReady:b?null:'2026-11-24T07:00',ritaseShift1:0,ritaseShift2:0,isGerak:isMoving,waktuGerak:isMoving?`2026-11-26T${moveTimes[idx]}`:null,gerakOrder:isMoving?idx+1:null};
+      return isMoving&&b?{...unit,status:'Ready',keterangan:'',waktuReady:unit.waktuGerak,lokasi:''}:unit;
+    });
     const preset=makePreset();
+
     function App(){
-      const [units,setUnits]=useState(()=>{try{return JSON.parse(localStorage.getItem('barging_units_html_v14_wa_shifts'))||preset}catch{return preset}});
-      const [tab,setTab]=useState('gerak'),[search,setSearch]=useState(''),[wa,setWa]=useState('semua'),[toast,setToast]=useState('');
+      const [units,setUnits]=useState(()=>{try{const saved=JSON.parse(localStorage.getItem('barging_units_html_v14_wa_shifts'));return Array.isArray(saved)&&saved.length?saved:preset}catch{return preset}});
+      const [tab,setTab]=useState('gerak'),[search,setSearch]=useState(''),[wa,setWa]=useState('semua'),[toast,setToast]=useState(''),[syncStatus,setSyncStatus]=useState('Menghubungkan ke Firebase…');
+      const cloudReady=useRef(false),lastCloudJson=useRef(null),writeTimer=useRef(null);
+      useEffect(()=>{
+        const onData=snapshot=>{
+          const remote=snapshot.val();
+          if(remote===null){
+            const initial=units;
+            const json=JSON.stringify(initial);
+            lastCloudJson.current=json;
+            unitsRef.set(initial).then(()=>setSyncStatus('Tersinkron ke Firebase')).catch(()=>setSyncStatus('Gagal menyimpan ke Firebase'));
+            cloudReady.current=true;
+            return;
+          }
+          const next=Array.isArray(remote)?remote:Object.values(remote);
+          const json=JSON.stringify(next);
+          lastCloudJson.current=json;
+          cloudReady.current=true;
+          setUnits(next);
+          setSyncStatus('Tersinkron ke Firebase');
+        };
+        const onError=error=>{cloudReady.current=true;setSyncStatus('Firebase: '+(error.message||'akses ditolak'))};
+        unitsRef.on('value',onData,onError);
+        return()=>{unitsRef.off('value',onData);clearTimeout(writeTimer.current)};
+      },[]);
       useEffect(()=>{try{localStorage.setItem('barging_units_html_v14_wa_shifts',JSON.stringify(units))}catch{}},[units]);
+      useEffect(()=>{
+        if(!cloudReady.current)return;
+        const json=JSON.stringify(units);
+        if(json===lastCloudJson.current)return;
+        clearTimeout(writeTimer.current);
+        writeTimer.current=setTimeout(()=>{
+          lastCloudJson.current=json;
+          setSyncStatus('Menyimpan…');
+          unitsRef.set(units).then(()=>setSyncStatus('Tersinkron ke Firebase')).catch(error=>{lastCloudJson.current=null;setSyncStatus('Firebase: '+(error.message||'gagal menyimpan'))});
+        },250);
+        return()=>clearTimeout(writeTimer.current);
+      },[units]);
       const note=m=>{setToast(m);setTimeout(()=>setToast(''),2200)};
       const update=(id,patch)=>setUnits(xs=>xs.map(u=>u.id===id?{...u,...patch}:u));
       const toggleMove=u=>{const now=new Date().toISOString().slice(0,16);update(u.id,u.isGerak?{isGerak:false,waktuGerak:null,gerakOrder:null}:{isGerak:true,waktuGerak:now,gerakOrder:Math.max(0,...units.map(x=>+x.gerakOrder||0))+1,...(u.status==='Maintenance'?{status:'Ready',waktuReady:now,lokasi:'',keterangan:''}:{})});};
       const changeRit=(u,key,delta)=>update(u.id,{[key]:Math.max(0,(+u[key]||0)+delta)});
-      const filtered=units.filter(u=>`${u.unitNo} ${u.lokasi} ${u.keterangan} ${u.driverShift1} ${u.driverShift2}`.toLowerCase().includes(search.toLowerCase()));
-      const nMove=units.filter(u=>u.isGerak).length, nBD=units.filter(u=>u.status==='Maintenance').length, nReady=units.filter(u=>u.status==='Ready').length;
+      const filtered=units.filter(u=>`${u.unitNo} ${u.lokasi||''} ${u.keterangan||''} ${u.driverShift1||''} ${u.driverShift2||''}`.toLowerCase().includes(search.toLowerCase()));
+      const nMove=units.filter(u=>u.isGerak).length,nBD=units.filter(u=>u.status==='Maintenance').length,nReady=units.filter(u=>u.status==='Ready').length;
       const totalR=units.reduce((s,u)=>s+(+u.ritaseShift1||0)+(+u.ritaseShift2||0),0);
       const sorted=[...filtered].sort((a,b)=>a.unitNo.localeCompare(b.unitNo,undefined,{numeric:true}));
-      const waText=()=>{let list=units.filter(u=>wa==='breakdown'?u.status==='Maintenance':wa==='ready'?u.status==='Ready':wa==='unit gerak'?u.isGerak:true);return `*Monitoring DT - Site DBK & Barging*\n*${new Date().toLocaleDateString('id-ID')}*\n\n`+list.map((u,i)=>`${i+1}. DT ${u.unitNo} ${u.isGerak?'🟢':u.status==='Ready'?'✅':'🛠️'}${u.lokasi?' 📍'+u.lokasi:''}${u.keterangan?' - '+u.keterangan:''}${u.isGerak&&u.waktuGerak?' ('+u.waktuGerak.slice(11,16)+')':''}${(+u.ritaseShift1||0)+(+u.ritaseShift2||0)?' 🚛'+((+u.ritaseShift1||0)+(+u.ritaseShift2||0))+' rit':''}`).join('\n')+`\n\nGerak: ${nMove} | Ready: ${nReady} | Breakdown: ${nBD} | Ritase: ${totalR}`};
+      const waText=()=>{const list=units.filter(u=>wa==='breakdown'?u.status==='Maintenance':wa==='ready'?u.status==='Ready':wa==='unit gerak'?u.isGerak:true);return `*Monitoring DT - Site DBK & Barging*\n*${new Date().toLocaleDateString('id-ID')}*\n\n`+list.map((u,i)=>`${i+1}. DT ${u.unitNo} ${u.isGerak?'🟢':u.status==='Ready'?'✅':'🛠️'}${u.lokasi?' 📍'+u.lokasi:''}${u.keterangan?' - '+u.keterangan:''}${u.isGerak&&u.waktuGerak?' ('+u.waktuGerak.slice(11,16)+')':''}${(+u.ritaseShift1||0)+(+u.ritaseShift2||0)?' 🚛'+((+u.ritaseShift1||0)+(+u.ritaseShift2||0))+' rit':''}`).join('\n')+`\n\nGerak: ${nMove} | Ready: ${nReady} | Breakdown: ${nBD} | Ritase: ${totalR}`};
       const exportCSV=()=>{const rows=[['Unit','Status','Gerak','Lokasi','Keterangan','Driver Shift 1','Driver Shift 2','Ritase S1','Ritase S2'],...units.map(u=>[u.unitNo,u.status,u.isGerak?'Gerak':'Belum Gerak',u.lokasi,u.keterangan,u.driverShift1,u.driverShift2,u.ritaseShift1,u.ritaseShift2])];const csv='\uFEFF'+rows.map(r=>r.map(v=>'"'+String(v??'').replaceAll('"','""')+'"').join(',')).join('\n');const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download='Monitoring_DT_DBK_Barging.csv';a.click();URL.revokeObjectURL(a.href)};
       return <main className="max-w-4xl mx-auto p-3 sm:p-5 space-y-3 pb-16">
-        <header className="bg-slate-800 border border-slate-700 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3"><div><h1 className="font-bold text-amber-400">📊 Monitoring DT - Site DBK &amp; Barging</h1><p className="text-xs text-slate-400">Monitoring Fleet &amp; Operational Units · tersimpan di browser ini</p></div><div className="flex gap-2"><button onClick={exportCSV} className="bg-emerald-600 px-3 py-2 rounded text-xs font-semibold">Ekspor CSV</button><button onClick={()=>{if(confirm('Kembalikan ke preset awal?')){setUnits(preset);note('Preset dipulihkan')}}} className="bg-slate-700 px-3 py-2 rounded text-xs">Reset Data</button></div></header>
+        <header className="bg-slate-800 border border-slate-700 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3"><div><h1 className="font-bold text-amber-400">📊 Monitoring DT - Site DBK &amp; Barging</h1><p className="text-xs text-slate-400">Monitoring Fleet &amp; Operational Units · <span className={syncStatus.startsWith('Tersinkron')?'text-emerald-300':'text-amber-300'}>{syncStatus}</span></p></div><div className="flex gap-2"><button onClick={exportCSV} className="bg-emerald-600 px-3 py-2 rounded text-xs font-semibold">Ekspor CSV</button><button onClick={()=>{if(confirm('Kembalikan ke preset awal?')){setUnits(preset);note('Preset dipulihkan')}}} className="bg-slate-700 px-3 py-2 rounded text-xs">Reset Data</button></div></header>
         <nav className="sticky top-1 z-20 grid grid-cols-3 gap-1 bg-slate-800/95 p-1 rounded-lg border border-slate-700">{[['units','🚛 Daftar Unit'],['gerak',`🟢 Unit Gerak (${nMove})`],['ritase',`🔄 Ritase (${totalR})`]].map(([key,label])=><button key={key} onClick={()=>setTab(key)} className={`p-2 rounded text-xs font-semibold ${tab===key?'bg-amber-500 text-slate-950':'text-slate-300'}`}>{label}</button>)}</nav>
         <section className="grid grid-cols-4 gap-2">{[['Unit Gerak',nMove,'text-emerald-400'],['Ready',nReady,'text-sky-400'],['Breakdown',nBD,'text-rose-400'],['Total Ritase',totalR,'text-amber-400']].map(([l,v,c])=><div key={l} className="bg-slate-800 border border-slate-700 rounded-lg p-2"><div className="text-[10px] text-slate-400">{l}</div><b className={c}>{v}</b></div>)}</section>
         <section className="bg-slate-800 border border-slate-700 rounded-xl overflow-hidden"><div className="p-3 border-b border-slate-700 space-y-2"><div className="flex justify-between gap-2 items-center"><h2 className="font-semibold text-sm">{tab==='gerak'?'Input & Monitoring Unit Gerak':tab==='ritase'?'Input & Monitoring Ritase':'Daftar Unit'} ({filtered.length})</h2>{tab==='gerak'&&<button className="text-xs text-rose-300" onClick={()=>{if(confirm('Reset semua unit menjadi Belum Gerak?')){setUnits(xs=>xs.map(u=>({...u,isGerak:false,waktuGerak:null,gerakOrder:null})));note('Status gerak direset')}}}>Reset Gerak</button>}</div><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Cari nomor unit, lokasi, kendala..." className="w-full bg-slate-900 border border-slate-600 rounded-lg p-2 text-sm"/></div>
